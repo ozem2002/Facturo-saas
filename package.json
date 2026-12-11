@@ -1,0 +1,12 @@
+{
+  "name": "facturo-saas-mvp",
+  "version": "1.0.0",
+  "description": "MVP de Facturo - création de devis et factures",
+  "main": "server.js",
+  "scripts": {
+    "start": "node server.js"
+  },
+  "dependencies": {
+    "express": "^5.1.0"
+  }
+}
