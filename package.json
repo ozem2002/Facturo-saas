@@ -1,12 +1,9 @@
 {
-  "name": "facturo-saas-mvp",
-  "version": "2.0.0",
-  "description": "Facturo - devis et factures multidevises",
+  "name": "facturo-v3",
+  "version": "3.0.0",
+  "private": true,
+  "description": "Facturo - invoicing and quotes SaaS",
   "main": "server.js",
-  "scripts": {
-    "start": "node server.js"
-  },
-  "dependencies": {
-    "express": "^5.1.0"
-  }
+  "scripts": { "start": "node server.js" },
+  "dependencies": { "express": "^5.1.0" }
 }
