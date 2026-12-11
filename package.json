@@ -1,0 +1,12 @@
+{
+  "name": "facturo-saas-mvp",
+  "version": "2.0.0",
+  "description": "Facturo - devis et factures multidevises",
+  "main": "server.js",
+  "scripts": {
+    "start": "node server.js"
+  },
+  "dependencies": {
+    "express": "^5.1.0"
+  }
+}
