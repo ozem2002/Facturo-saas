@@ -446,7 +446,24 @@ document.querySelectorAll('.nav-item,[data-page]').forEach(b=>b.onclick=()=>go(b
 function go(p){['dashboard','invoices','quotes','clients','new','settings'].forEach(x=>$('page-'+x).classList.toggle('hidden',x!==p));document.querySelectorAll('.nav-item,.mobile-nav button').forEach(b=>b.classList.toggle('active',b.dataset.page===p));$('pageTitle').textContent=({dashboard:'Tableau de bord',invoices:'Factures',quotes:'Devis',clients:'Clients',new:'Nouveau document',settings:'Paramètres'})[p]}
 function money(v,c){try{return new Intl.NumberFormat('fr-FR',{style:'currency',currency:c||'XAF',maximumFractionDigits:0}).format(Number(v)||0)}catch{return `${v} ${c}`}}
 function esc(s){return String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]))}
-function render(target,list){if(!list.length){$(target).innerHTML='<div class="empty">Aucun document pour le moment.</div>';return}$(target).innerHTML='<div class="table-wrap"><table><thead><tr><th>Référence</th><th>Type</th><th>Client</th><th>Date</th><th>Montant</th><th></th></tr></thead><tbody>'+list.map(d=>`<tr><td><b>${esc(d.reference)}</b></td><td><span class="badge">${d.type==='quote'?'Devis':'Facture'}</span></td><td>${esc(d.client_name)}</td><td>${esc(d.document_date||'')}</td><td><b>${money(d.amount,d.currency)}</b></td><td><button class="btn btn-ghost" onclick="removeDoc('${d.id}')">Supprimer</button></td></tr>`).join('')+'</tbody></table></div>'}
+function render(target,list){
+if(!list.length){
+$(target).innerHTML='<div class="empty">Aucun document pour le moment.</div>';
+return;
+}
+$(target).innerHTML='<div class="table-wrap"><table><thead><tr><th>Référence</th><th>Type</th><th>Client</th><th>Date</th><th>Montant</th><th>Actions</th></tr></thead><tbody>'+
+list.map(d=>`<tr>
+<td><b>${esc(d.reference)}</b></td>
+<td><span class="badge">${d.type==='quote'?'Devis':'Facture'}</span></td>
+<td>${esc(d.client_name)}</td>
+<td>${esc(d.document_date||'')}</td>
+<td><b>${money(d.amount,d.currency)}</b></td>
+<td>
+<button class="btn btn-light" onclick="downloadPDF('${d.id}')">PDF</button>
+<button class="btn btn-ghost" onclick="removeDoc('${d.id}')">Supprimer</button>
+</td>
+</tr>`).join('')+'</tbody></table></div>';
+}
 async function loadDocs(){if(!db||!user)return;const {data,error}=await db.from('documents').select('*').order('created_at',{ascending:false});if(error){$('recent').textContent='Erreur : '+error.message;return}docs=data||[];$('statDocs').textContent=docs.length;$('statInvoices').textContent=docs.filter(d=>d.type==='invoice').length;$('statQuotes').textContent=docs.filter(d=>d.type==='quote').length;render('recent',docs.slice(0,6));render('invoiceDocs',docs.filter(d=>d.type==='invoice'));render('quoteDocs',docs.filter(d=>d.type==='quote'));renderClients() }
 function renderClients(){const seen=new Map();docs.forEach(d=>{const name=(d.client_name||'').trim();if(name&&!seen.has(name.toLowerCase()))seen.set(name.toLowerCase(),{name,count:0,total:0,currency:d.currency||'XAF'});if(name){const c=seen.get(name.toLowerCase());c.count++;c.total+=Number(d.amount)||0;}});const clients=[...seen.values()];if(!clients.length){$('clientList').innerHTML='<div class="empty">Aucun client pour le moment. Créez une facture ou un devis pour ajouter un client à cette liste.</div>';return}$('clientList').innerHTML='<div class="table-wrap"><table><thead><tr><th>Client</th><th>Documents</th><th>Total enregistré</th></tr></thead><tbody>'+clients.map(c=>`<tr><td><b>${esc(c.name)}</b></td><td>${c.count}</td><td><b>${money(c.total,c.currency)}</b></td></tr>`).join('')+'</tbody></table></div>'}
 $('docDate').value=new Date().toISOString().slice(0,10);
@@ -485,8 +502,76 @@ await loadDocs();
 updateDocTypeUI();
 setTimeout(()=>go(type==='quote'?'quotes':'invoices'),500);
 };
+  window.downloadPDF=function(id){
+const d=docs.find(x=>x.id===id);
+if(!d)return alert('Document introuvable.');
+
+if(!window.jspdf){
+return alert('La bibliothèque PDF n’est pas chargée. Actualisez la page.');
+}
+
+const {jsPDF}=window.jspdf;
+const pdf=new jsPDF();
+const isQuote=d.type==='quote';
+const title=isQuote?'DEVIS':'FACTURE';
+
+pdf.setFillColor(16,27,48);
+pdf.rect(0,0,210,48,'F');
+
+pdf.setTextColor(255,255,255);
+pdf.setFontSize(25);
+pdf.setFont('helvetica','bold');
+pdf.text('FACTURO',20,23);
+
+pdf.setFontSize(11);
+pdf.text('GESTION PROFESSIONNELLE',20,33);
+
+pdf.setTextColor(198,164,92);
+pdf.setFontSize(22);
+pdf.text(title,150,25);
+
+pdf.setTextColor(23,32,51);
+pdf.setFontSize(12);
+pdf.text('Référence : '+d.reference,20,65);
+pdf.text('Date : '+(d.document_date||''),20,76);
+
+pdf.setFontSize(14);
+pdf.setFont('helvetica','bold');
+pdf.text('CLIENT',20,100);
+
+pdf.setFont('helvetica','normal');
+pdf.setFontSize(12);
+pdf.text(String(d.client_name||''),20,110);
+
+pdf.setDrawColor(198,164,92);
+pdf.line(20,125,190,125);
+
+pdf.setFont('helvetica','bold');
+pdf.text('DESCRIPTION',20,143);
+pdf.text('MONTANT',150,143);
+
+pdf.setFont('helvetica','normal');
+const description=pdf.splitTextToSize(String(d.description||'Prestation ou produit'),115);
+pdf.text(description,20,157);
+pdf.text(money(d.amount,d.currency),150,157);
+
+pdf.setDrawColor(198,164,92);
+pdf.line(20,190,190,190);
+
+pdf.setFont('helvetica','bold');
+pdf.setFontSize(16);
+pdf.text('TOTAL : '+money(d.amount,d.currency),20,210);
+
+pdf.setFontSize(9);
+pdf.setFont('helvetica','normal');
+pdf.setTextColor(120,131,154);
+pdf.text('Document généré avec FACTURO',20,275);
+
+pdf.save(d.reference+'.pdf');
+};
 window.removeDoc=async id=>{if(!confirm('Supprimer ce document ?'))return;const {error}=await db.from('documents').delete().eq('id',id);if(error)alert(error.message);else await loadDocs()};
 $('saveSettings').onclick=()=>{localStorage.setItem('facturo_company',$('company').value);localStorage.setItem('facturo_currency',$('defaultCurrency').value);$('settingsMsg').style.color='green';$('settingsMsg').textContent='Préférences enregistrées sur cet appareil.'};
 $('language').onchange=e=>{localStorage.setItem('facturo_language',e.target.value);alert('La traduction complète sera ajoutée dans une prochaine mise à jour.')};
 (async()=>{if(db){const {data}=await db.auth.getSession();if(data.session){user=data.session.user;await showApp()}}})();
-</script></body></html>
+</script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.2/jspdf.umd.min.js"></script></body></html>
