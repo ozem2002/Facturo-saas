@@ -43,7 +43,41 @@ function render(target,list){if(!list.length){$(target).innerHTML='<div class="e
 async function loadDocs(){if(!db||!user)return;const {data,error}=await db.from('documents').select('*').order('created_at',{ascending:false});if(error){$('recent').textContent='Erreur : '+error.message;return}docs=data||[];$('statDocs').textContent=docs.length;$('statInvoices').textContent=docs.filter(d=>d.type==='invoice').length;$('statQuotes').textContent=docs.filter(d=>d.type==='quote').length;render('recent',docs.slice(0,6));render('invoiceDocs',docs.filter(d=>d.type==='invoice'));render('quoteDocs',docs.filter(d=>d.type==='quote'));renderClients() }
 function renderClients(){const seen=new Map();docs.forEach(d=>{const name=(d.client_name||'').trim();if(name&&!seen.has(name.toLowerCase()))seen.set(name.toLowerCase(),{name,count:0,total:0,currency:d.currency||'XAF'});if(name){const c=seen.get(name.toLowerCase());c.count++;c.total+=Number(d.amount)||0;}});const clients=[...seen.values()];if(!clients.length){$('clientList').innerHTML='<div class="empty">Aucun client pour le moment. Créez une facture ou un devis pour ajouter un client à cette liste.</div>';return}$('clientList').innerHTML='<div class="table-wrap"><table><thead><tr><th>Client</th><th>Documents</th><th>Total enregistré</th></tr></thead><tbody>'+clients.map(c=>`<tr><td><b>${esc(c.name)}</b></td><td>${c.count}</td><td><b>${money(c.total,c.currency)}</b></td></tr>`).join('')+'</tbody></table></div>'}
 $('docDate').value=new Date().toISOString().slice(0,10);
-$('docForm').onsubmit=async e=>{e.preventDefault();if(!db||!user)return;$('docMsg').textContent='Enregistrement…';const row={user_id:user.id,type:$('docType').value,reference:$('reference').value.trim(),client_name:$('client').value.trim(),document_date:$('docDate').value,amount:Number($('amount').value),currency:$('currency').value,description:$('description').value.trim()};const {error}=await db.from('documents').insert(row);if(error){$('docMsg').textContent=error.message;return}$('docMsg').style.color='green';$('docMsg').textContent='Document enregistré.';$('docForm').reset();$('docDate').value=new Date().toISOString().slice(0,10);await loadDocs();setTimeout(()=>go('documents'),500)};
+function updateDocTypeUI(){
+const type=$('docType').value;
+const prefix=type==='quote'?'DEV':'FAC';
+const year=new Date().getFullYear();
+const numbers=docs
+.filter(d=>d.type===type)
+.map(d=>{const m=String(d.reference).match(new RegExp('^'+prefix+'-'+year+'-(\\d+)$'));return m?Number(m[1]):0});
+const next=Math.max(0,...numbers)+1;
+$('reference').value=prefix+'-'+year+'-'+String(next).padStart(3,'0');
+$('reference').placeholder=prefix+'-'+year+'-001';
+$('docForm').querySelector('button[type="submit"]').textContent=type==='quote'?'Enregistrer le devis':'Enregistrer la facture';
+}
+$('docType').onchange=updateDocTypeUI;
+updateDocTypeUI();
+
+$('docForm').onsubmit=async e=>{
+e.preventDefault();
+if(!db||!user)return;
+const type=$('docType').value;
+const prefix=type==='quote'?'DEV':'FAC';
+const year=new Date().getFullYear();
+const numbers=docs.filter(d=>d.type===type).map(d=>{const m=String(d.reference).match(new RegExp('^'+prefix+'-'+year+'-(\\d+)$'));return m?Number(m[1]):0});
+$('reference').value=prefix+'-'+year+'-'+String(Math.max(0,...numbers)+1).padStart(3,'0');
+$('docMsg').textContent='Enregistrement…';
+const row={user_id:user.id,type,reference:$('reference').value.trim(),client_name:$('client').value.trim(),document_date:$('docDate').value,amount:Number($('amount').value),currency:$('currency').value,description:$('description').value.trim()};
+const {error}=await db.from('documents').insert(row);
+if(error){$('docMsg').textContent=error.message;return}
+$('docMsg').style.color='green';
+$('docMsg').textContent='Document enregistré.';
+$('docForm').reset();
+$('docDate').value=new Date().toISOString().slice(0,10);
+await loadDocs();
+updateDocTypeUI();
+setTimeout(()=>go(type==='quote'?'quotes':'invoices'),500);
+};
 window.removeDoc=async id=>{if(!confirm('Supprimer ce document ?'))return;const {error}=await db.from('documents').delete().eq('id',id);if(error)alert(error.message);else await loadDocs()};
 $('saveSettings').onclick=()=>{localStorage.setItem('facturo_company',$('company').value);localStorage.setItem('facturo_currency',$('defaultCurrency').value);$('settingsMsg').style.color='green';$('settingsMsg').textContent='Préférences enregistrées sur cet appareil.'};
 $('language').onchange=e=>{localStorage.setItem('facturo_language',e.target.value);alert('La traduction complète sera ajoutée dans une prochaine mise à jour.')};
