@@ -451,6 +451,20 @@ if(!list.length){
 $(target).innerHTML='<div class="empty">Aucun document pour le moment.</div>';
 return;
 }
+
+$(target).innerHTML='<div class="table-wrap"><table><thead><tr><th>Référence</th><th>Type</th><th>Client</th><th>Date</th><th>Montant</th><th>Actions</th></tr></thead><tbody>'+
+list.map(d=>`<tr>
+<td><b>${esc(d.reference)}</b></td>
+<td><span class="badge">${d.type==='quote'?'Devis':'Facture'}</span></td>
+<td>${esc(d.client_name)}</td>
+<td>${esc(d.document_date||'')}</td>
+<td><b>${money(d.amount,d.currency)}</b></td>
+<td>
+<button class="btn btn-light" onclick="window.downloadPDF('${d.id}')">PDF</button>
+<button class="btn btn-ghost" onclick="removeDoc('${d.id}')">Supprimer</button>
+</td>
+</tr>`).join('')+'</tbody></table></div>';
+}
 $(target).innerHTML='<div class="table-wrap"><table><thead><tr><th>Référence</th><th>Type</th><th>Client</th><th>Date</th><th>Montant</th><th>Actions</th></tr></thead><tbody>'+
 list.map(d=>`<tr>
 <td><b>${esc(d.reference)}</b></td>
