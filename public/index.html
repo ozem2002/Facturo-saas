@@ -417,6 +417,44 @@ window.exportInvoicePayments=async id=>{try{const d=docs.find(x=>String(x.id)===
 window.createRecurringInvoice=async id=>{const d=docs.find(x=>String(x.id)===String(id));const msg=$('recurringMsg');const start=$('recStartDate')?.value;const frequency=$('recFrequency')?.value;if(!d||d.type!=='invoice'||!msg)return;if(!start){msg.textContent='Choisissez la date de première génération.';return}if(start<new Date().toISOString().slice(0,10)){msg.textContent='La date ne peut pas être dans le passé.';return}try{const {data:existing,error:readError}=await db.from('recurring_invoices').select('id').eq('template_document_id',id).eq('user_id',user.id).eq('is_active',true).limit(1);if(readError)throw readError;if(existing?.length){msg.textContent='Une programmation active existe déjà pour cette facture.';return}const {error}=await db.from('recurring_invoices').insert({user_id:user.id,template_document_id:id,frequency,start_date:start,next_run_date:start,is_active:true});if(error)throw error;msg.style.color='green';msg.textContent='Programmation enregistrée avec succès.'}catch(err){console.error(err);msg.textContent='Enregistrement impossible : '+(err.message||'Erreur inconnue')}};
 window.convertQuoteToInvoice=async id=>{const quote=docs.find(x=>String(x.id)===String(id));const msg=$('convertQuoteMsg');if(!quote||quote.type!=='quote')return;if(quote.converted_to_invoice_id){alert('Ce devis a déjà été converti.');return}if(!confirm('Créer une facture à partir de ce devis ? Le devis original sera conservé.'))return;const btn=msg?.previousElementSibling;if(btn){btn.disabled=true;btn.textContent='Conversion…'}try{const {data:existing,error:checkError}=await db.from('documents').select('id').eq('id',id).eq('user_id',user.id).maybeSingle();if(checkError)throw checkError;if(!existing)throw new Error('Devis introuvable.');const {data:items,error:itemReadError}=await db.from('document_items').select('product_id,item_type,description,quantity,unit_price,line_total').eq('document_id',id).eq('user_id',user.id);if(itemReadError)throw itemReadError;const invoiceRecord={user_id:user.id,client_id:quote.client_id||null,type:'invoice',reference:makeReference('invoice'),client_name:quote.client_name,document_date:new Date().toISOString().slice(0,10),due_date:null,amount:Number(quote.amount)||0,currency:quote.currency||'XAF',description:quote.description||''};const {data:invoice,error:invoiceError}=await db.from('documents').insert(invoiceRecord).select().single();if(invoiceError)throw invoiceError;if(items?.length){const copied=items.map(x=>({...x,user_id:user.id,document_id:invoice.id}));const {error:copyError}=await db.from('document_items').insert(copied);if(copyError){await db.from('documents').delete().eq('id',invoice.id).eq('user_id',user.id);throw copyError}}const {error:updateError}=await db.from('documents').update({converted_to_invoice_id:invoice.id}).eq('id',id).eq('user_id',user.id).is('converted_to_invoice_id',null);if(updateError){await db.from('documents').delete().eq('id',invoice.id).eq('user_id',user.id);throw updateError}await loadDocs();window.closeDoc();go('invoices');setTimeout(()=>window.openDoc(invoice.id),150)}catch(err){console.error(err);if(msg)msg.textContent='Conversion impossible : '+(err.message||'Erreur inconnue');if(btn){btn.disabled=false;btn.textContent='Convertir ce devis en facture'}}};
 window.validateInvoiceStock=async id=>{if(!confirm('Confirmer la validation ? Le stock des produits de cette facture sera diminué et cette opération ne pourra pas être répétée.'))return;try{const {data,error}=await db.rpc('deduct_invoice_stock',{p_document_id:id});if(error)throw error;await loadDocs();await loadInventoryData();await window.openDoc(id)}catch(e){const m=$('stockDeductMsg');if(m)m.textContent='Validation impossible : '+e.message;else alert('Validation impossible : '+e.message)}};
+
+// Suivi des relances clients : journalisation sans prétendre qu'un message a été envoyé.
+const facturoBaseOpenDocForReminders = window.openDoc;
+window.openDoc = async id => {
+  await facturoBaseOpenDocForReminders(id);
+  const d = docs.find(x => String(x.id) === String(id));
+  if (!d || d.type !== 'invoice') return;
+  const box = $('detailContent');
+  if (!box) return;
+  let html = '<div class="payment-box" id="invoiceReminderHistory"><h3>Historique des relances</h3>';
+  try {
+    const { data, error } = await db.from('invoice_reminders').select('*').eq('document_id', id).eq('user_id', user.id).order('reminder_date', { ascending: false });
+    if (error) throw error;
+    const rows = data || [];
+    const lateDays = d.due_date && balanceAmount(d) > 0 ? Math.max(0, Math.floor((new Date(new Date().toISOString().slice(0,10)+'T00:00:00') - new Date(d.due_date+'T00:00:00')) / 86400000)) : 0;
+    html += d.due_date && balanceAmount(d)>0 ? '<p><b>Retard :</b> '+(lateDays>0?lateDays+' jour(s)':'Pas encore échue')+'</p>' : '';
+    html += rows.length ? '<div style="overflow-x:auto"><table style="width:100%;border-collapse:collapse"><thead><tr><th>Date</th><th>Canal</th><th>Statut</th><th>Action</th></tr></thead><tbody>' + rows.map(r => '<tr><td>'+esc(new Date(r.reminder_date).toLocaleString('fr-FR'))+'</td><td>'+ (r.channel==='whatsapp'?'WhatsApp':'E-mail') +'</td><td>'+({prepared:'Préparée',sent:'Envoyée',replied:'Réponse reçue'}[r.status]||esc(r.status))+'</td><td><select aria-label="Statut de la relance" onchange="window.updateInvoiceReminder(\''+esc(r.id)+'\',this.value,\''+esc(id)+'\')"><option value="prepared" '+(r.status==='prepared'?'selected':'')+'>Préparée</option><option value="sent" '+(r.status==='sent'?'selected':'')+'>Envoyée</option><option value="replied" '+(r.status==='replied'?'selected':'')+'>Réponse reçue</option></select></td></tr>').join('') + '</tbody></table></div>' : '<p>Aucune relance enregistrée pour cette facture.</p>';
+  } catch (e) { html += '<p>Impossible de charger les relances : '+esc(e.message||'Erreur')+'</p>'; }
+  html += '<p class="status">Une relance est d’abord enregistrée comme « préparée ». Confirmez manuellement son envoi ou la réception d’une réponse.</p></div>';
+  const marker = '<button class="btn btn-primary" onclick="window.downloadPDF';
+  box.innerHTML = box.innerHTML.replace(marker, html + marker);
+};
+window.updateInvoiceReminder = async (reminderId, status, documentId) => {
+  try {
+    const { error } = await db.from('invoice_reminders').update({ status }).eq('id', reminderId).eq('user_id', user.id);
+    if (error) throw error;
+    await window.openDoc(documentId);
+  } catch (e) { alert('Mise à jour impossible : '+(e.message||'Erreur')); }
+};
+const facturoBaseSendReminder = window.sendInvoiceReminder;
+window.sendInvoiceReminder = (id, channel) => {
+  facturoBaseSendReminder(id, channel);
+  if (!['whatsapp','email'].includes(channel)) return;
+  db.from('invoice_reminders').insert({ user_id: user.id, document_id: id, channel, status: 'prepared' })
+    .then(({error}) => { if (error) throw error; return window.openDoc(id); })
+    .catch(e => { console.error(e); alert('Le rappel a été préparé, mais son historique n’a pas pu être enregistré : '+(e.message||'Erreur')); });
+};
+
 $('docForm').addEventListener('reset',()=>{docItems=[];setTimeout(renderDocItems,0)});
 
 (async()=>{if(!db)return;try{const {data,error}=await db.auth.getSession();if(error)throw error;if(data.session){user=data.session.user;await showApp()}}catch(err){console.error('Session :',err)}})();
