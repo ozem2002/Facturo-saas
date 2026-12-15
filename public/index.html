@@ -213,10 +213,35 @@ async function loadObligations(){
   summaryEl.innerHTML=summaries.length?summaries.map(x=>`<div class="card"><div class="stat-title">${esc(x.currency)} — Créances clients</div><div class="stat-value money-stat">${money(x.total_receivable,x.currency)}</div><p class="status">Encaissé : ${money(x.total_collected,x.currency)}</p></div><div class="card"><div class="stat-title">${esc(x.currency)} — Dettes fournisseurs</div><div class="stat-value money-stat">${money(x.total_payable,x.currency)}</div><p class="status">Déjà payé : ${money(x.total_paid,x.currency)}</p></div><div class="card"><div class="stat-title">${esc(x.currency)} — Position nette</div><div class="stat-value money-stat">${money(x.net_position,x.currency)}</div><p class="status">Facturé : ${money(x.total_invoiced,x.currency)} · Achats : ${money(x.total_purchased,x.currency)}</p></div>`).join(''):'<div class="empty">Aucune donnée financière disponible.</div>';
   const statusLabel=v=>v==='overdue'?'En retard':v==='paid'?'Payée':v==='partial'?'Partiellement payée':'À régler';
   receivablesEl.innerHTML=receivables.length?`<div class="table-wrap"><table><thead><tr><th>Client</th><th>Référence</th><th>Échéance</th><th>Montant</th><th>Déjà encaissé</th><th>Reste à encaisser</th><th>Statut</th></tr></thead><tbody>${receivables.map(x=>`<tr><td>${esc(x.client_name||'—')}</td><td>${esc(x.reference||'—')}</td><td>${esc(x.due_date||'Non définie')}</td><td>${money(x.amount,x.currency)}</td><td>${money(x.amount_paid,x.currency)}</td><td><b>${money(x.remaining_amount,x.currency)}</b></td><td><span class="badge">${statusLabel(x.payment_status)}</span></td></tr>`).join('')}</tbody></table></div>`:'<div class="empty">Aucune créance client en attente.</div>';
-  payablesEl.innerHTML=payables.length?`<div class="table-wrap"><table><thead><tr><th>Fournisseur</th><th>Référence</th><th>Date d’achat</th><th>Échéance</th><th>Montant</th><th>Déjà payé</th><th>Reste à payer</th><th>Statut</th></tr></thead><tbody>${payables.map(x=>`<tr><td>${esc(x.supplier_name||'—')}</td><td>${esc(x.reference||'—')}</td><td>${esc(x.purchase_date||'—')}</td><td>${esc(x.due_date||'Non définie')}</td><td>${money(x.total_amount,x.currency)}</td><td>${money(x.amount_paid,x.currency)}</td><td><b>${money(x.remaining_amount,x.currency)}</b></td><td><span class="badge">${statusLabel(x.payment_status)}</span></td></tr>`).join('')}</tbody></table></div>`:'<div class="empty">Aucune dette fournisseur en attente.</div>';
+   payablesEl.innerHTML=payables.length?`<div class="table-wrap"><table><thead><tr><th>Fournisseur</th><th>Référence</th><th>Date d’achat</th><th>Échéance</th><th>Montant</th><th>Déjà payé</th><th>Reste à payer</th><th>Statut</th><th>Actions</th></tr></thead><tbody>${payables.map(x=>`<tr><td>${esc(x.supplier_name||'—')}</td><td>${esc(x.reference||'—')}</td><td>${esc(x.purchase_date||'—')}</td><td>${esc(x.due_date||'Non définie')}</td><td>${money(x.total_amount,x.currency)}</td><td>${money(x.amount_paid,x.currency)}</td><td><b>${money(x.remaining_amount,x.currency)}</b></td><td><span class="badge">${statusLabel(x.payment_status)}</span></td><td><button class="btn btn-primary" onclick="window.recordSupplierPayment('${esc(x.purchase_id)}',${Number(x.remaining_amount)||0},'${esc(x.currency||'XAF')}')">Régler</button> <button class="btn btn-light" onclick="window.showSupplierPaymentHistory('${esc(x.purchase_id)}')">Historique</button></td></tr>`).join('')}</tbody></table></div>`:'<div class="empty">Aucune dette fournisseur en attente.</div>';
  }catch(e){console.error('Créances et dettes:',e);const msg='Impossible de charger les données : '+esc(e.message||'Erreur');summaryEl.innerHTML='<div class="empty">'+msg+'</div>';receivablesEl.innerHTML='<div class="empty">'+msg+'</div>';payablesEl.innerHTML='<div class="empty">'+msg+'</div>';}
 }
 $('refreshObligations').onclick=loadObligations;
+
+window.recordSupplierPayment=async(purchaseId,remaining,currency)=>{
+ const amountText=prompt(`Solde restant : ${money(remaining,currency)}\nSaisissez le montant du règlement (${currency}) :`);
+ if(amountText===null)return;
+ const amount=Number(amountText.replace(',','.'));
+ if(!Number.isFinite(amount)||amount<=0){alert('Saisissez un montant supérieur à zéro.');return;}
+ if(amount>remaining+0.000001){alert('Le montant dépasse le solde restant de '+money(remaining,currency)+'.');return;}
+ const method=prompt('Moyen de paiement (Espèces, Mobile Money, Virement, Chèque…) :','Mobile Money');
+ if(method===null)return;
+ try{
+  const {error}=await db.from('supplier_payments').insert({user_id:user.id,purchase_id:purchaseId,amount,payment_date:new Date().toISOString().slice(0,10),payment_method:method.trim()||null});
+  if(error)throw error;
+  alert('Paiement fournisseur enregistré avec succès.');
+  await loadObligations();
+ }catch(e){console.error(e);alert('Paiement non enregistré : '+(e.message||'Erreur inconnue'));}
+};
+window.showSupplierPaymentHistory=async purchaseId=>{
+ try{
+  const {data,error}=await db.from('supplier_payments').select('amount,payment_date,payment_method,notes').eq('purchase_id',purchaseId).eq('user_id',user.id).order('payment_date',{ascending:false});
+  if(error)throw error;
+  if(!data?.length){alert('Aucun règlement enregistré pour cet achat.');return;}
+  alert('HISTORIQUE DES RÈGLEMENTS\n\n'+data.map(p=>`${p.payment_date} — ${money(p.amount,'XAF')} — ${p.payment_method||'Moyen non précisé'}${p.notes?' — '+p.notes:''}`).join('\n'));
+ }catch(e){console.error(e);alert('Historique indisponible : '+(e.message||'Erreur inconnue'));}
+};
+
 
 async function loadInventoryData(){if(!db||!user)return;try{const results=await Promise.all([db.from('products').select('*').order('name'),db.from('services').select('*').order('name'),db.from('suppliers').select('*').order('name'),db.from('purchases').select('*, suppliers(name)').order('created_at',{ascending:false}),db.from('stock_movements').select('*, products(name)').order('created_at',{ascending:false}).limit(30)]);for(const r of results)if(r.error)throw r.error;[products,services,suppliers,purchases]=results.slice(0,4).map(r=>r.data||[]);renderProducts();renderServices();renderSuppliers();renderPurchases();renderStock(results[4].data||[]);populateItemSelectors()}catch(e){console.error('Inventaire:',e);['productList','serviceList','supplierList','purchaseList','stockList'].forEach(id=>{if($(id))$(id).innerHTML='<div class="empty">Chargement impossible : '+esc(e.message||'Erreur')+'</div>'})}}
 function renderProducts(){const box=$('productList');if(!box)return;if(!products.length){box.innerHTML='<div class="empty">Aucun produit enregistré.</div>';return}box.innerHTML='<div class="table-wrap"><table><thead><tr><th>Produit</th><th>Référence</th><th>Prix achat</th><th>Prix vente</th><th>Stock</th><th>Seuil</th><th>Action</th></tr></thead><tbody>'+products.map(p=>`<tr><td><b>${esc(p.name)}</b></td><td>${esc(p.sku||'—')}</td><td>${money(p.purchase_price,p.currency)}</td><td>${money(p.sale_price,p.currency)}</td><td>${Number(p.quantity)||0}</td><td>${Number(p.min_stock)||0}</td><td><button class="btn btn-ghost" onclick="window.deleteProduct('${esc(p.id)}')">Supprimer</button></td></tr>`).join('')+'</tbody></table></div>'}
