@@ -215,24 +215,28 @@ async function generateFinancialReport(){
  if(!from||!to||from>to){msg.textContent='Vérifiez les dates de la période.';return}
  msg.textContent='Génération du rapport…';box.innerHTML='<div class="panel empty">Chargement des données…</div>';
  try{
-  const [dr,er,cr,pr,por]=await Promise.all([
+  const [dr,er,cr,pr,por,payr,allInvR]=await Promise.all([
    db.from('documents').select('id,type,reference,client_name,document_date,amount,amount_paid,currency').gte('document_date',from).lte('document_date',to).order('document_date'),
    db.from('expenses').select('expense_date,category,description,amount,currency').gte('expense_date',from).lte('expense_date',to).order('expense_date'),
    db.from('cash_transactions').select('transaction_date,transaction_type,description,amount,currency').gte('transaction_date',from).lte('transaction_date',to).order('transaction_date'),
    db.from('supplier_payments').select('payment_date,amount,purchase_id').gte('payment_date',from).lte('payment_date',to).order('payment_date'),
-   db.from('purchases').select('id,currency').order('created_at',{ascending:false})
+   db.from('purchases').select('id,currency').order('created_at',{ascending:false}),
+   db.from('invoice_payments').select('id,document_id,amount,payment_date,payment_method,reference,notes').gte('payment_date',from).lte('payment_date',to).order('payment_date'),
+   db.from('documents').select('id,currency,reference,client_name').eq('type','invoice')
   ]);
-  for(const r of [dr,er,cr,pr,por])if(r.error)throw r.error;
+  for(const r of [dr,er,cr,pr,por,payr,allInvR])if(r.error)throw r.error;
   const purchasesById=Object.fromEntries((por.data||[]).map(p=>[p.id,p.currency||'XAF']));
   let invoices=(dr.data||[]).filter(x=>x.type==='invoice'),quotes=(dr.data||[]).filter(x=>x.type==='quote'),expenseRows=er.data||[],cashRows=cr.data||[];
   let supplierRows=(pr.data||[]).map(p=>({...p,currency:purchasesById[p.purchase_id]||'XAF'}));
-  if(filter!=='all'){invoices=invoices.filter(x=>(x.currency||'XAF')===filter);quotes=quotes.filter(x=>(x.currency||'XAF')===filter);expenseRows=expenseRows.filter(x=>(x.currency||'XAF')===filter);cashRows=cashRows.filter(x=>(x.currency||'XAF')===filter);supplierRows=supplierRows.filter(x=>x.currency===filter)}
+  const invoiceInfo=Object.fromEntries((allInvR.data||[]).map(x=>[x.id,x]));
+  let paymentRows=(payr.data||[]).map(p=>({...p,currency:invoiceInfo[p.document_id]?.currency||'XAF',invoice_reference:invoiceInfo[p.document_id]?.reference||'',client_name:invoiceInfo[p.document_id]?.client_name||''}));
+  if(filter!=='all'){invoices=invoices.filter(x=>(x.currency||'XAF')===filter);quotes=quotes.filter(x=>(x.currency||'XAF')===filter);expenseRows=expenseRows.filter(x=>(x.currency||'XAF')===filter);cashRows=cashRows.filter(x=>(x.currency||'XAF')===filter);supplierRows=supplierRows.filter(x=>x.currency===filter);paymentRows=paymentRows.filter(x=>x.currency===filter)}
   const sums=(rows,fn,curFn=x=>x.currency||'XAF')=>{const o={};rows.forEach(x=>{const c=curFn(x);o[c]=(o[c]||0)+(Number(fn(x))||0)});return o};
-  const billed=sums(invoices,x=>x.amount),collected=sums(invoices,x=>x.amount_paid),expensesTotal=sums(expenseRows,x=>x.amount),supplierPaid=sums(supplierRows,x=>x.amount),cashIn=sums(cashRows.filter(x=>x.transaction_type==='income'),x=>x.amount),cashOut=sums(cashRows.filter(x=>x.transaction_type==='expense'),x=>x.amount);
+  const billed=sums(invoices,x=>x.amount),collected=sums(paymentRows,x=>x.amount),expensesTotal=sums(expenseRows,x=>x.amount),supplierPaid=sums(supplierRows,x=>x.amount),cashIn=sums(cashRows.filter(x=>x.transaction_type==='income'),x=>x.amount),cashOut=sums(cashRows.filter(x=>x.transaction_type==='expense'),x=>x.amount);
   const currencies=[...new Set([...Object.keys(billed),...Object.keys(collected),...Object.keys(expensesTotal),...Object.keys(supplierPaid),...Object.keys(cashIn),...Object.keys(cashOut)])];
-  latestFinancialReport={from,to,filter,invoices,quotes,expenseRows,supplierRows,cashRows,totals:{billed,collected,expensesTotal,supplierPaid,cashIn,cashOut}};
+  latestFinancialReport={from,to,filter,invoices,quotes,expenseRows,supplierRows,cashRows,paymentRows,totals:{billed,collected,expensesTotal,supplierPaid,cashIn,cashOut}};
   const card=(title,obj)=>`<div class="card"><div class="stat-title">${title}</div><div style="margin-top:10px">${reportMoneyRows(obj)}</div></div>`;
-  box.innerHTML=`<div class="cards">${card('Total facturé',billed)}${card('Paiements reçus sur factures',collected)}${card('Dépenses enregistrées',expensesTotal)}${card('Paiements fournisseurs',supplierPaid)}${card('Entrées de trésorerie',cashIn)}${card('Sorties de trésorerie',cashOut)}</div><div class="panel"><h3>Activité de la période</h3><p>Factures : <b>${invoices.length}</b> · Devis : <b>${quotes.length}</b> · Dépenses : <b>${expenseRows.length}</b> · Paiements fournisseurs : <b>${supplierRows.length}</b> · Opérations de trésorerie : <b>${cashRows.length}</b></p><p class="status">Les paiements reçus sont ceux enregistrés sur les factures durant la période de date d’émission du document. Les paiements fournisseurs sont filtrés selon leur date réelle de règlement. Les entrées/sorties de trésorerie sont présentées séparément pour éviter de les confondre avec les factures et dépenses.</p></div>`;
+  box.innerHTML=`<div class="cards">${card('Total facturé',billed)}${card('Paiements reçus sur factures',collected)}${card('Dépenses enregistrées',expensesTotal)}${card('Paiements fournisseurs',supplierPaid)}${card('Entrées de trésorerie',cashIn)}${card('Sorties de trésorerie',cashOut)}</div><div class="panel"><h3>Activité de la période</h3><p>Factures : <b>${invoices.length}</b> · Devis : <b>${quotes.length}</b> · Dépenses : <b>${expenseRows.length}</b> · Paiements clients : <b>${paymentRows.length}</b> · Paiements fournisseurs : <b>${supplierRows.length}</b> · Opérations de trésorerie : <b>${cashRows.length}</b></p><p class="status">Les paiements clients sont filtrés selon leur date réelle d’encaissement, même si la facture a été émise avant la période. Les anciens montants payés avant l’activation de l’historique détaillé ne peuvent pas être ventilés par date. Les paiements fournisseurs sont filtrés selon leur date réelle de règlement. Les entrées/sorties de trésorerie sont présentées séparément pour éviter de les confondre avec les factures et dépenses.</p></div>`;
   msg.style.color='green';msg.textContent='Rapport généré avec succès.';
  }catch(e){console.error('Rapport financier:',e);msg.style.color='#cf455b';msg.textContent='Impossible de générer le rapport : '+(e.message||'Erreur');box.innerHTML='<div class="panel empty">Vérifiez les accès aux données financières puis réessayez.</div>'}
 }
@@ -240,7 +244,7 @@ $('generateReport').onclick=generateFinancialReport;
 $('reportPdf').onclick=()=>{
  const r=latestFinancialReport;if(!r){alert('Générez d’abord un rapport.');return}if(!window.jspdf?.jsPDF){alert('Le module PDF ne s’est pas chargé.');return}
  const pdf=new window.jspdf.jsPDF();pdf.setFont('helvetica','bold');pdf.setFontSize(18);pdf.text('FACTURO — Rapport financier',15,20);pdf.setFont('helvetica','normal');pdf.setFontSize(10);pdf.text(`Période : ${r.from} au ${r.to}`,15,28);
- let y=42;const sections=[['Factures',r.invoices.map(x=>`${x.document_date} | ${x.reference||''} | ${x.client_name||''} | ${money(x.amount,x.currency)} | Encaissé : ${money(x.amount_paid,x.currency)}`)],['Dépenses',r.expenseRows.map(x=>`${x.expense_date} | ${x.category||''} | ${x.description||''} | ${money(x.amount,x.currency)}`)],['Paiements fournisseurs',r.supplierRows.map(x=>`${x.payment_date} | Achat ${x.purchase_id} | ${money(x.amount,x.currency)}`)],['Trésorerie',r.cashRows.map(x=>`${x.transaction_date} | ${x.transaction_type==='income'?'Entrée':'Sortie'} | ${x.description||''} | ${money(x.amount,x.currency)}`)]];
+ let y=42;const sections=[['Factures',r.invoices.map(x=>`${x.document_date} | ${x.reference||''} | ${x.client_name||''} | ${money(x.amount,x.currency)} | Encaissé : ${money(x.amount_paid,x.currency)}`)],['Dépenses',r.expenseRows.map(x=>`${x.expense_date} | ${x.category||''} | ${x.description||''} | ${money(x.amount,x.currency)}`)],['Paiements clients',r.paymentRows.map(x=>`${x.payment_date} | Facture ${x.invoice_reference} | ${x.client_name} | ${money(x.amount,x.currency)} | ${x.payment_method||''} | ${x.reference||''}`)],['Paiements fournisseurs',r.supplierRows.map(x=>`${x.payment_date} | Achat ${x.purchase_id} | ${money(x.amount,x.currency)}`)],['Trésorerie',r.cashRows.map(x=>`${x.transaction_date} | ${x.transaction_type==='income'?'Entrée':'Sortie'} | ${x.description||''} | ${money(x.amount,x.currency)}`)]];
  sections.forEach(([title,rows])=>{if(y>270){pdf.addPage();y=18}pdf.setFont('helvetica','bold');pdf.text(title,15,y);y+=8;pdf.setFont('helvetica','normal');if(!rows.length){pdf.text('Aucune donnée',17,y);y+=7}rows.forEach(line=>{const ls=pdf.splitTextToSize(line,180);if(y+ls.length*6>280){pdf.addPage();y=18}pdf.text(ls,15,y);y+=ls.length*6+2})});
  pdf.save(`facturo-rapport-${r.from}-${r.to}.pdf`)
 };
@@ -250,6 +254,7 @@ $('reportCsv').onclick=()=>{
  r.invoices.forEach(x=>rows.push(['Facture',x.document_date,x.reference||'',x.client_name||'','',x.currency||'XAF',x.amount,x.amount_paid||0]));
  r.quotes.forEach(x=>rows.push(['Devis',x.document_date,x.reference||'',x.client_name||'','',x.currency||'XAF',x.amount,'']));
  r.expenseRows.forEach(x=>rows.push(['Dépense',x.expense_date,'',x.description||'',x.category||'',x.currency||'XAF',x.amount,'']));
+ r.paymentRows.forEach(x=>rows.push(['Paiement client',x.payment_date,x.invoice_reference||x.document_id,x.client_name||'',x.payment_method||'',x.currency,x.amount,x.amount]));
  r.supplierRows.forEach(x=>rows.push(['Paiement fournisseur',x.payment_date,x.purchase_id,'','',x.currency,x.amount,'']));
  r.cashRows.forEach(x=>rows.push([x.transaction_type==='income'?'Entrée trésorerie':'Sortie trésorerie',x.transaction_date,'',x.description||'','',x.currency||'XAF',x.amount,'']));
  const csv='\ufeff'+rows.map(row=>row.map(v=>'"'+String(v??'').replace(/"/g,'""')+'"').join(';')).join('\r\n');
