@@ -695,7 +695,10 @@ async function loadSubscription(){
    if(created.error)throw created.error;data=created.data;
   }
   const trialEnd=data.trial_ends_at?new Date(data.trial_ends_at):null;
-  const expired=data.status==='trial'&&trialEnd&&trialEnd.getTime()<=Date.now();
+  // TEST TEMPORAIRE : ?test_expired=1 simule l’expiration uniquement dans l’interface.
+   // Aucun abonnement ni aucune donnée Supabase n’est modifié.
+   const simulateExpired=new URLSearchParams(window.location.search).get('test_expired')==='1';
+   const expired=simulateExpired||(data.status==='trial'&&trialEnd&&trialEnd.getTime()<=Date.now());
   subscriptionAccessBlocked=!!expired;
   if(expired){showSubscriptionBlock()}else{hideSubscriptionBlock()}
   const status=expired?'Essai terminé':data.status==='active'?'Actif':data.status==='past_due'?'Paiement en attente':data.status==='cancelled'?'Résilié':'Essai gratuit';
