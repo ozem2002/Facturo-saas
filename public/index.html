@@ -700,7 +700,10 @@ async function loadSubscription(){
    const simulateExpired=new URLSearchParams(window.location.search).get('test_expired')==='1';
    const expired=simulateExpired||(data.status==='trial'&&trialEnd&&trialEnd.getTime()<=Date.now());
   subscriptionAccessBlocked=!!expired;
-  if(expired){showSubscriptionBlock()}else{hideSubscriptionBlock()}
+  // Afficher le blocage seulement hors de la page Abonnement.
+  // Sur cette page, l'utilisateur doit pouvoir consulter les formules.
+  const onSubscriptionPage=!$('page-subscription').classList.contains('hidden');
+  if(expired&&!onSubscriptionPage){showSubscriptionBlock()}else{hideSubscriptionBlock()}
   const status=expired?'Essai terminé':data.status==='active'?'Actif':data.status==='past_due'?'Paiement en attente':data.status==='cancelled'?'Résilié':'Essai gratuit';
   const plan=FACTURO_PLANS[data.plan]||FACTURO_PLANS.pro;
   const remaining=trialEnd&&!expired?Math.max(0,Math.ceil((trialEnd-Date.now())/86400000)):0;
